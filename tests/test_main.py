@@ -1,5 +1,12 @@
+import http.client
+import json
+import os
+import threading
 import unittest
-from app.main import estado_por_tiempo
+from http.server import HTTPServer
+from unittest.mock import patch
+
+from app.main import Manejador, estado_por_tiempo
 
 
 class PruebasEstado(unittest.TestCase):
@@ -21,6 +28,50 @@ class PruebasEstado(unittest.TestCase):
             estado_por_tiempo(501),
             "revisar"
         )
+
+
+class PruebasSalud(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.servidor = HTTPServer(("127.0.0.1", 0), Manejador)
+        cls.puerto = cls.servidor.server_port
+        cls.hilo = threading.Thread(target=cls.servidor.serve_forever, daemon=True)
+        cls.hilo.start()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.servidor.shutdown()
+        cls.servidor.server_close()
+
+    def _consultar_salud(self):
+        conexion = http.client.HTTPConnection("127.0.0.1", self.puerto, timeout=5)
+        try:
+            conexion.request("GET", "/salud")
+            respuesta = conexion.getresponse()
+            datos = json.loads(respuesta.read().decode("utf-8"))
+            return respuesta.status, datos
+        finally:
+            conexion.close()
+
+    def test_salud_maintenance_false(self):
+        with patch.dict(os.environ, {"MAINTENANCE_MODE": "false"}):
+            codigo, datos = self._consultar_salud()
+        self.assertEqual(codigo, 200)
+        self.assertEqual(datos["estado"], "activo")
+
+    def test_salud_maintenance_no_definida(self):
+        with patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("MAINTENANCE_MODE", None)
+            codigo, datos = self._consultar_salud()
+        self.assertEqual(codigo, 200)
+        self.assertEqual(datos["estado"], "activo")
+
+    def test_salud_maintenance_true(self):
+        with patch.dict(os.environ, {"MAINTENANCE_MODE": "true"}):
+            codigo, datos = self._consultar_salud()
+        self.assertEqual(codigo, 503)
+        self.assertEqual(datos["estado"], "mantenimiento")
+
 
 if __name__ == "__main__":
     unittest.main()

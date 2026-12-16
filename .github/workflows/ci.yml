@@ -1,6 +1,6 @@
 name: Integracion continua Comercial Andina
 
-'on':
+on:
   push:
     branches: [main]
 
@@ -8,12 +8,20 @@ name: Integracion continua Comercial Andina
     branches: [main]
 
   workflow_dispatch:
+    inputs:
+      maintenance_mode:
+        description: 'Activar modo mantenimiento en la entrega'
+        required: true
+        type: choice
+        default: 'false'
+        options:
+          - 'false'
+          - 'true'
 
 permissions:
   contents: read
 
 jobs:
-
   validar_iac:
     name: Validar infraestructura Bicep
     runs-on: ubuntu-latest
@@ -108,10 +116,8 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-
-  
-  probar_app:
-    name: Probar aplicacion Python
+  tests_y_artefacto:
+    name: Tests y artefacto
     runs-on: ubuntu-latest
 
     steps:
@@ -124,6 +130,15 @@ jobs:
         uses: actions/setup-python@v6
         with:
           python-version: '3.12'
+
+      - name: Instalar dependencias (si existen)
+        shell: bash
+        run: |
+          if [ -f requirements.txt ]; then
+            pip install --no-cache-dir -r requirements.txt
+          else
+            echo "Sin dependencias externas (solo biblioteca estándar)"
+          fi
 
       - name: Comprobar sintaxis y ejecutar pruebas
         shell: bash
@@ -145,12 +160,8 @@ jobs:
         shell: bash
         run: |
           mkdir -p build/app
-
-          tar -czf build/app/portal-pedidos.tgz \
-            app/main.py app/__init__.py
-
+          tar -czf build/app/portal-pedidos.tgz app/main.py app/__init__.py
           git rev-parse HEAD > build/app/commit.txt
-
           cd build/app
           sha256sum portal-pedidos.tgz > SHA256SUMS
 
@@ -162,9 +173,77 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  entrega:
+    name: Entrega
+    needs: tests_y_artefacto
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Descargar artefacto validado
+        uses: actions/download-artifact@v8
+        with:
+          name: aplicacion-validada
+          path: entrega_app
+
+      - name: Preparar Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+
+      - name: Verificar integridad y extraer aplicacion
+        shell: bash
+        run: |
+          cd entrega_app
+          sha256sum -c SHA256SUMS
+          tar -xzf portal-pedidos.tgz
+
+      - name: Ejecutar aplicacion y validar /salud
+        shell: bash
+        run: |
+          cd entrega_app
+          export PORT=8080
+          export MAINTENANCE_MODE="${{ inputs.maintenance_mode || 'false' }}"
+          echo "Iniciando aplicación con MAINTENANCE_MODE=$MAINTENANCE_MODE"
+          python -m app.main > app.log 2>&1 &
+          APP_PID=$!
+          trap 'kill "$APP_PID" 2>/dev/null || true' EXIT
+
+          for i in $(seq 1 20); do
+            if python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/', timeout=1)" >/dev/null 2>&1; then
+              break
+            fi
+            sleep 0.5
+          done
+
+          python - <<'PY'
+          import http.client
+          import json
+          import sys
+
+          conn = http.client.HTTPConnection("127.0.0.1", 8080, timeout=5)
+          conn.request("GET", "/salud")
+          resp = conn.getresponse()
+          raw = resp.read().decode("utf-8")
+          conn.close()
+
+          print(f"HTTP {resp.status}: {raw}")
+          data = json.loads(raw)
+          estado = data.get("estado")
+
+          if resp.status == 503 or estado == "mantenimiento":
+              print("ERROR: La aplicación respondió en modo mantenimiento (HTTP 503 / mantenimiento).", file=sys.stderr)
+              sys.exit(1)
+
+          if resp.status != 200 or estado != "activo":
+              print(f"ERROR: Respuesta inesperada: HTTP {resp.status}, estado={estado}", file=sys.stderr)
+              sys.exit(1)
+
+          print("OK: /salud devolvió HTTP 200 y estado activo.")
+          PY
+
   preparar_artefacto:
     name: Preparar artefacto de entrega
-    needs: [validar_iac, probar_app]
+    needs: [validar_iac, tests_y_artefacto]
     runs-on: ubuntu-latest
 
     steps:
