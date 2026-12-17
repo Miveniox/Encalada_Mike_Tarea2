@@ -1,49 +1,39 @@
-# Semana 1 — Infraestructura reproducible con Bicep
+# Semana 2 — Tarea: Pipeline de integración y entrega continua verificable
 
-Ejemplo didáctico original de apoyo a los **tres materiales propios** y la **Tarea 1** de la asignatura *Automatización y Entrega Continua en la Nube*. Mantiene el código en GitHub gratuito y utiliza **exclusivamente el entorno autorizado del laboratorio AZ-400** para operaciones de Azure.
+## Aplicación web Python y variable `MAINTENANCE_MODE`
 
-## Estructura
+### Tabla de respuestas HTTP de `/salud`
 
-- `main.bicep`: parámetros, validación de entornos, nombre estable, etiquetas y módulo reutilizable.
-- `modules/storage.bicep`: cuenta StorageV2 de ejemplo con HTTPS y TLS mínimo.
-- `params/dev.bicepparam` y `params/test.bicepparam`: dos configuraciones de entorno.
+| Configuración `MAINTENANCE_MODE` | Código HTTP | Estado JSON (`estado`) |
+| --- | --- | --- |
+| `false` | `200` | `activo` |
+| No definida | `200` | `activo` |
+| `true` | `503` | `mantenimiento` |
 
-## Prerrequisitos
 
-1. Git y cuenta gratuita GitHub para versionar el código.
-2. VS Code con extensión Bicep y Azure CLI con Bicep habilitado (o las herramientas disponibles en el laboratorio).
-3. Acceso **asignado por la UDLA** al laboratorio AZ-400 «Deployments using Azure Bicep templates». Los estudiantes no necesitan una suscripción personal.
 
-## Comprobación local (sin crear recursos)
+## Pipeline CI/CD en GitHub Actions (`.github/workflows/ci.yml`)
 
-```bash
-az bicep version
-az bicep build --file main.bicep
-az bicep lint --file main.bicep
-az bicep build-params --file params/dev.bicepparam
-```
+Además de la validación de infraestructura Bicep (`validar_iac`) y el consolidado final (`preparar_artefacto`), el workflow incorpora un disparador `workflow_dispatch` con el parámetro `maintenance_mode` (`false` / `true`) y dos jobs específicos para la aplicación Python:
 
-> `build` y `lint` son comprobaciones locales. No prueban permisos ni existencia del grupo de recursos.
+1. **Job 1 — `tests_y_artefacto` (Tests y artefacto)**:
+   - Descarga el repositorio y configura Python 3.12.
+   - Instala dependencias si existe `requirements.txt`.
+   - Verifica la sintaxis (`compileall`) y ejecuta la suite completa de pruebas (`unittest`).
+   - Empaqueta la aplicación comprobada (`app/main.py`, `app/__init__.py`) en `portal-pedidos.tgz` junto con `commit.txt` y `SHA256SUMS`, publicando el artefacto `aplicacion-validada`.
+2. **Job 2 — `entrega` (Entrega)**:
+   - Depende de `tests_y_artefacto` y descarga exactamente el artefacto `aplicacion-validada` sin volver a compilar ni reempaquetar la aplicación.
+   - Verifica la integridad (`SHA256SUMS`), extrae `portal-pedidos.tgz` y levanta el servidor usando el valor seleccionado en `inputs.maintenance_mode`.
+   - Consulta `GET /salud`: aprueba únicamente si recibe HTTP `200` con `"estado": "activo"` y falla explícitamente si recibe HTTP `503` o `"estado": "mantenimiento"`.
 
-## Comprobación y ejecución en laboratorio autorizado
+## ¿Por qué las pruebas unitarias pasan mientras la comprobación de entrega falla?
 
-Reemplazar **`<RG_LAB>`** por el grupo de recursos asignado. Ejecutar solo cuando el laboratorio esté disponible y según sus instrucciones.
+Las pruebas unitarias aíslan y configuran independientemente `MAINTENANCE_MODE` en cada caso (false, no definida y true), validando que la aplicación se comporte correctamente en los tres escenarios. Por eso el Job 1 (`tests_y_artefacto`) pasa siempre, sin importar el parámetro elegido en `workflow_dispatch`.
 
-```bash
-az account show --output table
-az deployment group validate --resource-group <RG_LAB> --parameters params/dev.bicepparam
-az deployment group what-if --resource-group <RG_LAB> --parameters params/dev.bicepparam
-az deployment group create --resource-group <RG_LAB> --parameters params/dev.bicepparam
-```
+En cambio, el Job 2 (`entrega`) simula la verificación de disponibilidad previa a una entrega real aplicando el `MAINTENANCE_MODE` seleccionado en el despliegue. Si se ejecuta con `maintenance_mode=true`, la aplicación responde correctamente según su lógica (`503` / `mantenimiento`), pero falla en la validación del despliegue porque el servicio no está operativo, solo se valida correctamente cuando el servicio está operativo (`200` / `activo`).
 
-Para pruebas repetir con `params/test.bicepparam`, únicamente si el entorno de laboratorio lo permite. Guardar evidencias de compilación, linter, `what-if`, despliegue y nombre final del recurso. Repetir `what-if` para observar si existen cambios previstos.
+## Evidencias de ejecución en GitHub Actions
 
-**Precauciones:** `what-if` presenta una predicción y puede generar falsos positivos; no sustituye la validación final. El despliegue consume recursos del laboratorio. Eliminar recursos **solo** siguiendo la política/instrucciones del laboratorio, nunca borrar el grupo de recursos completo sin autorización.
+- **Ejecución 1 (`maintenance_mode = false`, pipeline exitoso):** [https://github.com/Miveniox/Encalada_Mike_Tarea2/actions/runs/49708697443](url)
+- **Ejecución 2 (`maintenance_mode = true`, pruebas unitarias exitosas y entrega fallida):** [https://github.com/Miveniox/Encalada_Mike_Tarea2/actions/runs/49709121153](url)
 
-## Referencias
-
-- Qué es Bicep: https://learn.microsoft.com/es-es/azure/azure-resource-manager/bicep/overview
-- Módulos: https://learn.microsoft.com/es-es/azure/azure-resource-manager/bicep/modules
-- Parámetros: https://learn.microsoft.com/es-es/azure/azure-resource-manager/bicep/parameter-files
-- CLI: https://learn.microsoft.com/es-es/azure/azure-resource-manager/bicep/bicep-cli
-- What-if: https://learn.microsoft.com/es-es/azure/azure-resource-manager/bicep/deploy-what-if
