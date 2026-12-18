@@ -243,7 +243,7 @@ jobs:
 
   preparar_artefacto:
     name: Preparar artefacto de entrega
-    needs: [validar_iac, tests_y_artefacto]
+    needs: [validar_iac, entrega]
     runs-on: ubuntu-latest
 
     steps:
