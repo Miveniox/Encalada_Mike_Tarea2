@@ -34,6 +34,6 @@ En cambio, el Job 2 (`entrega`) simula la verificación de disponibilidad previa
 
 ## Evidencias de ejecución en GitHub Actions
 
-- **Ejecución 1 (`maintenance_mode = false`, pipeline exitoso):** `https://github.com/Miveniox/Encalada_Mike_Tarea2/actions/runs/49708697443`
-- **Ejecución 2 (`maintenance_mode = true`, pruebas unitarias exitosas y entrega fallida):** `https://github.com/Miveniox/Encalada_Mike_Tarea2/actions/runs/49709121153`
+- **Ejecución 1 (`maintenance_mode = false`, pipeline exitoso):** `https://github.com/Miveniox/Encalada_Mike_Tarea2/actions/runs/50203946062`
+- **Ejecución 2 (`maintenance_mode = true`, pruebas unitarias exitosas y entrega fallida):** `https://github.com/Miveniox/Encalada_Mike_Tarea2/actions/runs/50204127001`
 
